@@ -40,7 +40,7 @@ function resolveAsrBackend(asrConfig, appConfig) {
  * empty string on any failure: a wrong transcript degrades zero-shot cloning
  * more than a missing one, so callers decide what to fall back to.
  */
-async function transcribeAudio(audioPath, asrConfig, appConfig = {}) {
+async function transcribeAudio(audioPath, asrConfig, appConfig = {}, options = {}) {
   const { normalizeAudioToWav } = require('./ffmpeg');
   const cfg = asrConfig || {};
 
@@ -86,6 +86,8 @@ async function transcribeAudio(audioPath, asrConfig, appConfig = {}) {
 
   return new Promise((resolve) => {
     const outFile = path.join(os.tmpdir(), `airi-asr-${process.pid}-${Date.now()}.txt`);
+    const wantWords = !!(options && options.returnTimestamps);
+    const wordsOutFile = wantWords ? path.join(os.tmpdir(), `airi-asr-words-${process.pid}-${Date.now()}.json`) : null;
     console.log(`[ASR] Transcribing ${path.basename(resolvedAudio)} via ${family} (backend: ${backend})...`);
 
     const binDir = path.dirname(cliExe);
@@ -94,15 +96,44 @@ async function transcribeAudio(audioPath, asrConfig, appConfig = {}) {
     const runtimePaths = getBackendRuntimePaths(runtimeConfig, backend);
     const envPath = [binDir, ...runtimePaths, process.env.PATH].filter(Boolean).join(path.delimiter);
 
-    const proc = spawn(cliExe, [
-      '--task', 'asr',
+    // Optional language hint (ISO-639-1 primary subtag). Forwarded to the CLI as
+    // --language so prompted decoders (e.g. Canary en/de/es/fr) transcribe in the
+    // requested language instead of defaulting to English. Omitted entirely when
+    // absent, keeping the previous behavior byte-identical.
+    const requestedLanguage = (options && options.language) || cfg.language || '';
+    const languageMatch = String(requestedLanguage).trim().toLowerCase().match(/^[a-z]{2,3}/);
+    const language = languageMatch ? languageMatch[0] : '';
+    const alignText = (options && typeof options.alignText === 'string' && options.alignText.trim()) ? options.alignText : '';
+    const cliTask = alignText ? 'align' : 'asr';
+    const cliArgs = [
+      '--task', cliTask,
       '--family', family,
       '--model', modelPath,
       '--backend', backend,
       '--device', String(device),
       '--audio', inputForCli,
       '--text-out', outFile,
-    ], {
+    ];
+    const requestedBeams = (options && options.numBeams) || cfg.num_beams || '';
+    const beamMatch = String(requestedBeams).trim().match(/^\d+/);
+    const numBeams = beamMatch ? Math.min(8, Math.max(1, parseInt(beamMatch[0], 10))) : 0;
+    if (language) {
+      cliArgs.push('--language', language);
+      console.log(`[ASR] Forwarding language=${language} to ${family}`);
+    }
+    if (numBeams > 1) {
+      cliArgs.push('--num-beams', String(numBeams));
+      console.log(`[ASR] Forwarding num_beams=${numBeams} to ${family}`);
+    }
+    if (wordsOutFile) {
+      cliArgs.push('--words-out', wordsOutFile);
+      console.log(`[ASR] Forwarding words-out (return_timestamps) to ${family}`);
+    }
+    if (alignText) {
+      cliArgs.push('--text', alignText);
+      console.log(`[ASR] Forwarding forced-alignment text (${alignText.length} chars) to ${family}`);
+    }
+    const proc = spawn(cliExe, cliArgs, {
       env: {
         ...process.env,
         PATH: envPath
@@ -135,6 +166,12 @@ async function transcribeAudio(audioPath, asrConfig, appConfig = {}) {
       try {
         if (fs.existsSync(outFile)) {
           fs.unlinkSync(outFile);
+        }
+      } catch (e) {}
+      try {
+        if (wordsOutFile && fs.existsSync(wordsOutFile)) {
+          if (options) options.__wordsRaw = fs.readFileSync(wordsOutFile, 'utf8');
+          fs.unlinkSync(wordsOutFile);
         }
       } catch (e) {}
       resolve(result);
@@ -171,8 +208,39 @@ async function transcribeAudio(audioPath, asrConfig, appConfig = {}) {
   });
 }
 
+// Parse a CLI --words-out payload into [{ word, start, end }] seconds.
+// CLI emits [{ start_sample, end_sample, word, confidence }] at 16 kHz.
+function parseWordTimings(raw) {
+  if (!raw) return [];
+  let arr;
+  try { arr = JSON.parse(raw); } catch (e) { return []; }
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  for (const w of arr) {
+    if (!w || typeof w.word !== 'string') continue;
+    const s = Number(w.start_sample), e = Number(w.end_sample);
+    if (!Number.isFinite(s) || !Number.isFinite(e)) continue;
+    out.push({ word: w.word, start: +(s / 16000).toFixed(3), end: +(e / 16000).toFixed(3) });
+  }
+  return out;
+}
+
+// Like transcribeAudio but also returns word-level timings (seconds) when
+// options.returnTimestamps is true. Plain text callers keep using
+// transcribeAudio untouched (no --words-out forwarded there).
+async function transcribeAudioWithWords(audioPath, asrConfig, appConfig = {}, options = {}) {
+  const opts = Object.assign({}, options, { returnTimestamps: true });
+  // The internal promise resolves with text only; word timings are stashed
+  // on the options object by the words-aware path below.
+  const text = await transcribeAudio(audioPath, asrConfig, appConfig, opts);
+  const words = parseWordTimings(opts.__wordsRaw || null);
+  return { text, words };
+}
+
 module.exports = {
   transcribeAudio,
+  transcribeAudioWithWords,
+  parseWordTimings,
   resolveAsrBackend,
   // Re-exported from the shared GPU module for backward compatibility.
   getCudaPaths

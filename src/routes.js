@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { convertWavToOgg, normalizeAudioToWav } = require('./ffmpeg');
-const { transcribeAudio } = require('./stt');
+const { transcribeAudio, transcribeAudioWithWords } = require('./stt');
 
 const upload = multer({ dest: path.join(__dirname, '../temp_uploads') });
 
@@ -262,9 +262,35 @@ function createRouter(engine, voiceManager, textProcessor, gpuQueue, config, mus
       let transcript = '';
       try {
         await normalizeAudioToWav(req.file.path, normalizedPath);
-        transcript = await gpuQueue.enqueue(async () => {
-          return await transcribeAudio(normalizedPath, config.asr, config);
-        });
+        const language = (req.body && (req.body.language || req.body.lang)) || undefined;
+        const numBeams = (req.body && (req.body.num_beams || req.body.numBeams)) || undefined;
+        const wantTimestamps = !!(req.body && (req.body.return_timestamps === 'true' || req.body.return_timestamps === true || req.body.returnTimestamps === 'true' || req.body.returnTimestamps === true));
+        const alignText = (req.body && req.body.task === 'align' && typeof req.body.text === 'string' && req.body.text.trim()) ? req.body.text : '';
+        if (alignText) {
+          const aligned = await gpuQueue.enqueue(async () => {
+            return await transcribeAudioWithWords(normalizedPath, config.asr, config, { language, numBeams, alignText: alignText });
+          });
+          transcript = aligned.text;
+          try {
+            res.setHeader('X-Word-Timings', JSON.stringify(aligned.words || []));
+          } catch (e) {
+            console.warn('[STT] Failed to set X-Word-Timings header: ' + e.message);
+          }
+        } else if (wantTimestamps) {
+          const withWords = await gpuQueue.enqueue(async () => {
+            return await transcribeAudioWithWords(normalizedPath, config.asr, config, { language, numBeams });
+          });
+          transcript = withWords.text;
+          try {
+            res.setHeader('X-Word-Timings', JSON.stringify(withWords.words || []));
+          } catch (e) {
+            console.warn('[STT] Failed to set X-Word-Timings header: ' + e.message);
+          }
+        } else {
+          transcript = await gpuQueue.enqueue(async () => {
+            return await transcribeAudio(normalizedPath, config.asr, config, { language, numBeams });
+          });
+        }
       } finally {
         try { fs.unlinkSync(req.file.path); } catch (e) {}
         try { fs.unlinkSync(normalizedPath); } catch (e) {}

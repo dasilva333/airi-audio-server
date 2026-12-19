@@ -4,6 +4,19 @@ All notable changes to `airi-audio-server` are documented in this file.
 
 ---
 
+## [1.3.0] - 2026-12-19
+
+### 🚀 Highlights
+- **Built-in Web Dashboard (`GET /`)**: Lightweight, zero-dependency dark UI for inspecting server health, configured models, capabilities, live subsystem activity, GPU/VRAM telemetry, logs, and TTS warm/unload controls — with all polling **defaulting to OFF** so it adds zero background overhead.
+
+### ✨ Features & Enhancements
+- **Two-tab layout (`src/dashboard.js`)**: **Overview** (TTS state, active voice, GPU queue, uptime/RSS, model inventory with on-disk size & `/v1/models` status, capabilities counts, Music LoRAs/jobs) and **Live & Controls** (on-demand `nvidia-smi` VRAM bar, subsystem activity table, last-50 request ring buffer, safe log tail viewer, and Warm/Unload TTS controls).
+- **Zero-overhead telemetry middleware (`src/telemetry.js`)**: Tracks per-subsystem `in_flight`, `total_calls`, `error_count`, `last_used_at`, `last_duration_ms`, and `last_model`/`last_caller` in memory (skipping dashboard polling routes); caches `nvidia-smi` calls for 2s; byte-tails `server.log` safely without loading large files into RAM.
+- **New introspection & control endpoints**: `GET /api/status`, `GET /api/live`, `GET /api/gpu`, `GET /api/logs?source=engine|server&lines=80`, `POST /api/control/warm`, and `POST /api/control/unload`.
+- **Opt-in polling**: Separate toggles for **Live Monitor (5s)**, **Follow GPU**, and **Follow Logs** all default to OFF and auto-pause when the browser tab is hidden (`visibilitychange`).
+
+---
+
 ## [1.2.0] - 2026-10-07
 
 ### 🚀 Highlights

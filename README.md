@@ -235,6 +235,13 @@ npm run build:cpu
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
 | `/health` | GET | Server health check probe (reports TTS, Voice Designer, and SFX engine readiness). |
+| `/` | GET | Built-in web dashboard (**Overview** and **Live & Controls** tabs; all polling defaults to OFF). |
+| `/api/status` | GET | Runtime snapshot: server PID/uptime/RSS, TTS engine state, GPU queue, configured models with on-disk size, and ASR status. |
+| `/api/live` | GET | In-memory subsystem activity (`tts`, `asr`, `music`, `sfx`, `voice_design`, `mcp`) and last 50 API requests. |
+| `/api/gpu` | GET | On-demand `nvidia-smi` telemetry (VRAM, utilization, temp, power; cached 2s). |
+| `/api/logs` | GET | Log tail viewer (`?source=engine|server&lines=80`; reads only the tail bytes of `server.log`). |
+| `/api/control/warm` | POST | Pre-warm a configured TTS model (`{ model }`) through the shared GPU queue. |
+| `/api/control/unload` | POST | Stop the idle TTS subprocess to release VRAM. |
 | `/v1/models` | GET | List installed TTS & ASR models (OpenAI compatible). |
 | `/v1/voices` | GET | Discovered voice presets & custom cloned voices (`{ voices: [...] }`). |
 | `/v1/capabilities` | GET | Capabilities manifest (TTS expression tags, Voice Design, SFX, and Music planning). |

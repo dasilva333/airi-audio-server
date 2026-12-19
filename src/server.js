@@ -59,6 +59,11 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Phase 2 lightweight in-memory request/subsystem telemetry (zero GPU/disk polling)
+const { createTelemetry } = require('./telemetry');
+const telemetry = createTelemetry();
+app.use(telemetry.middleware);
+
 const voicesDir = path.join(__dirname, '../voices');
 const vocabularyPath = path.join(voicesDir, 'voice_vocabulary.json');
 const tagsCsvPath = path.join(__dirname, '../supported_tags.csv');
@@ -80,6 +85,10 @@ app.use(router);
 
 // MCP shares the same Express app and the same MusicService the REST routes use.
 mountMusicMcp(app, musicService);
+
+// Phase 1 introspection dashboard (GET / and GET /api/status)
+const { mountDashboard } = require('./dashboard');
+mountDashboard(app, { config, engine, gpuQueue, voiceDesigner, sfxEngine, telemetry, serverDir: path.join(__dirname, '..') });
 
 // Global health check endpoint
 app.get('/health', (req, res) => {
